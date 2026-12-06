@@ -1,0 +1,1591 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>像素拳皇 Pixel Fighter · 网页版</title>
+<meta name="description" content="纯 Canvas 实现的像素格斗小游戏，双人对战 / 人机对战，带气槽与必杀气功波。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' fill='%23141026'/%3E%3Crect x='6' y='10' width='8' height='8' fill='%23e24854'/%3E%3Crect x='18' y='10' width='8' height='8' fill='%234a98ec'/%3E%3Crect x='8' y='20' width='16' height='4' fill='%23ffd166'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --ink:#0b0812;
+    --edge:#5c4180;
+    --text:#f5f0ff;
+    --dim:#a89ec0;
+    --p1:#e24854;
+    --p2:#4a98ec;
+  }
+  *{box-sizing:border-box;}
+  html,body{margin:0;height:100%;}
+  body{
+    background:
+      radial-gradient(1200px 600px at 50% -10%, #241a3a 0%, transparent 70%),
+      #0b0812;
+    color:var(--text);
+    font-family:"Microsoft YaHei","PingFang SC","Noto Sans SC",system-ui,sans-serif;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:14px;
+    padding:18px 12px 26px;
+    min-height:100%;
+  }
+  .frame{
+    position:relative;
+    width:min(96vw, 1100px);
+    aspect-ratio:16/9;
+    border:2px solid var(--edge);
+    border-radius:4px;
+    background:#0f0a18;
+    box-shadow:0 18px 50px rgba(0,0,0,.6), 0 0 0 1px #1a1226 inset;
+    overflow:hidden;
+  }
+  canvas{
+    display:block;
+    width:100%;
+    height:100%;
+    outline:none;
+    touch-action:manipulation;
+  }
+  .meta{
+    width:min(96vw, 1100px);
+    display:flex;
+    flex-wrap:wrap;
+    align-items:center;
+    justify-content:space-between;
+    gap:10px 18px;
+    font-size:13px;
+    color:var(--dim);
+    line-height:1.7;
+  }
+  .meta b{color:var(--text);font-weight:600;}
+  .keys{
+    display:flex;
+    flex-wrap:wrap;
+    gap:6px 14px;
+    font-size:12.5px;
+  }
+  .keys span{white-space:nowrap;}
+  .kbd{
+    display:inline-block;
+    min-width:20px;
+    padding:1px 5px;
+    margin:0 1px;
+    border:1px solid #3d2f57;
+    border-bottom-width:2px;
+    border-radius:3px;
+    background:#191227;
+    color:#d9cff0;
+    font-family:Consolas,"Courier New",monospace;
+    font-size:12px;
+    text-align:center;
+  }
+  @media (max-width:640px){
+    .meta{font-size:12px;}
+    .keys{font-size:11.5px;}
+  }
+</style>
+</head>
+<body>
+
+<div class="frame">
+  <canvas id="game" width="960" height="540" tabindex="0" aria-label="像素拳皇游戏画面"></canvas>
+</div>
+
+<div class="meta">
+  <div class="keys">
+    <span><b>P1</b> <i class="kbd">A</i><i class="kbd">D</i> 移动 <i class="kbd">W</i> 跳 <i class="kbd">S</i> 蹲 <i class="kbd">F</i> 轻拳 <i class="kbd">G</i> 重拳 <i class="kbd">H</i> 腿 <i class="kbd">R</i> 必杀</span>
+    <span><b>P2</b> <i class="kbd">←</i><i class="kbd">→</i> 移动 <i class="kbd">↑</i> 跳 <i class="kbd">↓</i> 蹲 <i class="kbd">J</i> 轻拳 <i class="kbd">K</i> 重拳 <i class="kbd">L</i> 腿 <i class="kbd">O</i> 必杀</span>
+  </div>
+  <div>按住后退方向＝格挡　·　蹲下躲拳脚　·　打人挨打都攒气，气够一半放必杀</div>
+</div>
+
+<script>
+"use strict";
+
+/* ============================================================
+   像素拳皇 · 网页版
+   把 Python + tkinter 版本完整移植到 Canvas：
+   帧数据、判定框、气槽、必杀气功波、AI、回合流程全部一一对应。
+   ============================================================ */
+
+/* ---------- 全局配置（对应 settings.py） ---------- */
+const W = 960, H = 540;
+const FPS = 60, FRAME_TIME = 1 / FPS;
+
+const FLOOR_Y = 452;
+const STAGE_LEFT = 40, STAGE_RIGHT = W - 40;
+const FIGHTER_HALF_WIDTH = 26;
+
+const GRAVITY = 0.86;
+const JUMP_VELOCITY = -15.6;
+const WALK_SPEED = 3.7;
+const BACK_SPEED = 3.0;
+const AIR_SPEED = 3.2;
+
+const MAX_HEALTH = 120;
+const ROUND_TIME = 60;
+const ROUNDS_TO_WIN = 2;
+
+const METER_MAX = 100, SPECIAL_COST = 50;
+const METER_GAIN_HIT = 7, METER_GAIN_TAKE = 9, METER_GAIN_BLOCK = 4;
+
+const C = {
+  skyTop: "#141026", skyMid: "#3b2450", skyLow: "#7a3a5c",
+  moon: "#f2e6c2", cityFar: "#2a1e40", cityNear: "#180f26", lamp: "#ffd479",
+  floor: "#2c2138", floorEdge: "#6a4f86", floorLine: "#382a47",
+
+  p1Main: "#e24854", p1Dark: "#7a1f2a", p1Accent: "#ffd166",
+  p2Main: "#4a98ec", p2Dark: "#1e3c78", p2Accent: "#8ef0ff",
+  p1Skin: "#e8b78e", p2Skin: "#f2c9a2",
+  p1Hair: "#2b2333", p2Hair: "#221c2b",
+
+  text: "#f5f0ff", dim: "#a89ec0", panel: "#1a1226", panelEdge: "#5c4180",
+  hpGreen: "#4dd47a", hpYellow: "#f2c14e", hpRed: "#e24854",
+  outline: "#120b1c"
+};
+
+/* ---------- 小工具 ---------- */
+function hex2rgb(h) {
+  h = h.replace("#", "");
+  return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+}
+function rgb2hex(a) {
+  return "#" + a.map(v => ("0" + Math.max(0, Math.min(255, Math.round(v))).toString(16)).slice(-2)).join("");
+}
+function mix(c1, c2, t) {
+  const a = hex2rgb(c1), b = hex2rgb(c2);
+  return rgb2hex([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]);
+}
+function clamp(v, lo, hi) { return v < lo ? lo : (v > hi ? hi : v); }
+function rand(a, b) { return a + Math.random() * (b - a); }
+function randInt(a, b) { return Math.floor(a + Math.random() * (b - a + 1)); }
+
+// 固定种子的伪随机，保证背景建筑每次打开都一样
+function mulberry32(seed) {
+  return function () {
+    seed |= 0; seed = seed + 0x6D2B79F5 | 0;
+    let t = Math.imul(seed ^ seed >>> 15, 1 | seed);
+    t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t;
+    return ((t ^ t >>> 14) >>> 0) / 4294967296;
+  };
+}
+
+/* ---------- 招式表（对应 fighter.py 的 ATTACKS） ---------- */
+const ATTACKS = {
+  light: {
+    label: "轻拳", startup: 3, active: 4, recovery: 8,
+    damage: 6, reach: 68, boxTop: -104, boxHeight: 32,
+    hitstun: 13, blockstun: 8, knockback: 4.2, hitstop: 4
+  },
+  heavy: {
+    label: "重拳", startup: 8, active: 5, recovery: 17,
+    damage: 13, reach: 82, boxTop: -108, boxHeight: 44,
+    hitstun: 22, blockstun: 12, knockback: 7.5, hitstop: 8
+  },
+  kick: {
+    label: "踢腿", startup: 7, active: 6, recovery: 16,
+    damage: 10, reach: 96, boxTop: -78, boxHeight: 58,
+    hitstun: 18, blockstun: 11, knockback: 6.0, hitstop: 6
+  },
+  special: {
+    label: "必杀·气功波", startup: 14, active: 1, recovery: 24,
+    damage: 22, reach: 0, boxTop: -100, boxHeight: 40,
+    hitstun: 26, blockstun: 14, knockback: 8.5, hitstop: 10,
+    cost: SPECIAL_COST, projectile: true
+  }
+};
+
+function rectsOverlap(a, b) {
+  return a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+}
+function rotatePoint(p, ox, oy, ang) {
+  const ca = Math.cos(ang), sa = Math.sin(ang);
+  const dx = p[0] - ox, dy = p[1] - oy;
+  return [ox + dx * ca - dy * sa, oy + dx * sa + dy * ca];
+}
+
+/* ---------- 角色 ---------- */
+class Fighter {
+  constructor(name, startX, facing, accent, main, dark, skin, hair) {
+    this.name = name;
+    this.startX = startX;
+    this.startFacing = facing;
+    this.accent = accent;
+    this.main = main; this.dark = dark; this.skin = skin; this.hair = hair;
+    this.reset();
+  }
+
+  reset() {
+    this.x = this.startX;
+    this.y = FLOOR_Y;
+    this.vx = 0; this.vy = 0;
+    this.facing = this.startFacing;
+    this.onGround = true;
+
+    this.maxHealth = MAX_HEALTH;
+    this.health = MAX_HEALTH;
+    this.trailHealth = MAX_HEALTH;
+
+    this.state = "idle";
+    this.attack = null;
+    this.attackFrame = 0;
+    this.hasHit = false;
+    this.hitstun = 0;
+    this.blockstun = 0;
+    this.anim = 0;
+    this.combo = 0;
+    this.flash = 0;
+
+    this.meter = 0;
+    this.pendingProjectile = false;
+  }
+
+  get isKO() { return this.health <= 0; }
+  get isAttacking() { return this.attack !== null; }
+  get isBlocking() { return this.state === "back" || this.state === "blockstun"; }
+  canAct() {
+    return !this.isKO && this.hitstun <= 0 && this.blockstun <= 0 && this.attack === null;
+  }
+
+  hurtRect() {
+    const hgt = this.state === "crouch" ? 70 : 112;
+    return [this.x - FIGHTER_HALF_WIDTH, this.y - hgt, this.x + FIGHTER_HALF_WIDTH, this.y];
+  }
+
+  attackRect() {
+    if (this.attack === null) return null;
+    const d = ATTACKS[this.attack];
+    if (d.projectile) return null;
+    if (!(this.attackFrame >= d.startup && this.attackFrame < d.startup + d.active)) return null;
+    let left, right;
+    if (this.facing > 0) { left = this.x + 14; right = left + d.reach; }
+    else { right = this.x - 14; left = right - d.reach; }
+    const top = this.y + d.boxTop;
+    return [left, top, right, top + d.boxHeight];
+  }
+
+  startAttack(name) {
+    if (!ATTACKS[name] || !this.canAct()) return false;
+    const d = ATTACKS[name];
+    const cost = d.cost || 0;
+    if (cost && this.meter < cost) return false;
+    if (cost) this.meter -= cost;
+    this.attack = name;
+    this.attackFrame = 0;
+    this.hasHit = false;
+    this.state = "attack";
+    return true;
+  }
+
+  addMeter(amount) { this.meter = Math.min(METER_MAX, this.meter + amount); }
+
+  takeHit(d, blocked, pushDir) {
+    if (blocked) {
+      const dmg = Math.max(1, Math.round(d.damage * 0.18));
+      this.health = Math.max(0, this.health - dmg);
+      this.blockstun = d.blockstun;
+      this.state = "blockstun";
+      this.vx = pushDir * d.knockback * 0.5;
+      return dmg;
+    }
+    this.health = Math.max(0, this.health - d.damage);
+    this.hitstun = d.hitstun;
+    this.state = "hurt";
+    this.vx = pushDir * d.knockback;
+    this.attack = null;
+    this.attackFrame = 0;
+    this.hasHit = false;
+    this.flash = 5;
+    return d.damage;
+  }
+
+  update(intent, opponent) {
+    this.anim += 1;
+    if (this.flash > 0) this.flash -= 1;
+    if (this.trailHealth > this.health) this.trailHealth = Math.max(this.health, this.trailHealth - 0.55);
+    else this.trailHealth = this.health;
+
+    if (this.isKO) {
+      this.state = "ko";
+      this.attack = null;
+      this.vx *= 0.86;
+      this.physics();
+      return;
+    }
+    if (this.hitstun > 0) {
+      this.hitstun -= 1;
+      this.state = "hurt";
+      this.vx *= 0.90;
+      this.physics();
+      return;
+    }
+    if (this.blockstun > 0) {
+      this.blockstun -= 1;
+      this.state = "blockstun";
+      this.vx *= 0.82;
+      this.physics();
+      return;
+    }
+    if (this.attack !== null) {
+      const d = ATTACKS[this.attack];
+      const total = d.startup + d.active + d.recovery;
+      this.attackFrame += 1;
+      if (d.projectile && this.attackFrame === d.startup) this.pendingProjectile = true;
+      if (this.attackFrame >= total) {
+        this.attack = null;
+        this.attackFrame = 0;
+        this.state = "idle";
+      } else {
+        this.state = "attack";
+      }
+      if (this.onGround) this.vx *= 0.72;
+      this.physics();
+      return;
+    }
+
+    if (this.onGround) this.facing = opponent.x >= this.x ? 1 : -1;
+
+    if (intent.jump && this.onGround) {
+      this.vy = JUMP_VELOCITY;
+      this.onGround = false;
+    }
+    if (intent.attack && this.startAttack(intent.attack)) {
+      this.physics();
+      return;
+    }
+
+    const move = intent.move;
+    if (move) {
+      let speed;
+      if (!this.onGround) speed = AIR_SPEED;
+      else if (move === this.facing) speed = WALK_SPEED;
+      else speed = BACK_SPEED;
+      this.vx = move * speed;
+      if (!this.onGround) this.state = "jump";
+      else this.state = (move === this.facing) ? "walk" : "back";
+    } else {
+      this.vx = 0;
+      if (!this.onGround) this.state = "jump";
+      else if (intent.crouch) this.state = "crouch";
+      else this.state = "idle";
+    }
+    this.physics();
+  }
+
+  physics() {
+    if (this.onGround) {
+      this.y = FLOOR_Y;
+    } else {
+      this.vy += GRAVITY;
+      this.y += this.vy;
+      if (this.y >= FLOOR_Y) {
+        this.y = FLOOR_Y;
+        this.vy = 0;
+        this.onGround = true;
+        if (this.attack === null && this.hitstun <= 0 && this.blockstun <= 0 && !this.isKO) {
+          this.state = "idle";
+        }
+      }
+    }
+    this.x += this.vx;
+    const lo = STAGE_LEFT + FIGHTER_HALF_WIDTH, hi = STAGE_RIGHT - FIGHTER_HALF_WIDTH;
+    this.x = clamp(this.x, lo, hi);
+  }
+
+  extend(d) {
+    const f = this.attackFrame;
+    if (f < d.startup) return (f + 1) / d.startup;
+    if (f < d.startup + d.active) return 1;
+    const rest = f - d.startup - d.active;
+    return Math.max(0, 1 - (rest + 1) / d.recovery);
+  }
+
+  /* 算出这一帧的关节点（对应 fighter.py 的 pose()） */
+  pose() {
+    const f = this.facing, x = this.x, y = this.y;
+    const breathe = Math.sin(this.anim * 0.09) * 1.6;
+    const swing = Math.sin(this.anim * 0.20);
+
+    let hip = [x, y - 52 + breathe * 0.3];
+    let neck = [x, y - 96 + breathe];
+    let head = [x + f * 3, y - 114 + breathe];
+    let frontHand = [x + f * 20, y - 84 + breathe];
+    let backHand = [x + f * 8, y - 92 + breathe];
+    let frontFoot = [x + f * 22, y];
+    let backFoot = [x - f * 26, y];
+
+    const st = this.state;
+    if (st === "crouch") {
+      hip[1] += 28; neck[1] += 36; head[1] += 42;
+      frontHand[1] += 16; backHand[1] += 16;
+      frontFoot = [x + f * 26, y];
+      backFoot = [x - f * 20, y];
+    } else if (st === "walk") {
+      frontFoot = [x + f * 22 + swing * 13 * f, y - Math.max(0, swing) * 7];
+      backFoot = [x - f * 26 - swing * 13 * f, y - Math.max(0, -swing) * 7];
+      hip[1] -= Math.abs(swing) * 2.5;
+      backHand = [x - f * 2, y - 92 + breathe];
+    } else if (st === "back") {
+      frontFoot = [x + f * 20 - swing * 6, y];
+      backFoot = [x - f * 32 + swing * 6, y];
+      frontHand = [x + f * 22, y - 90 + breathe];
+      backHand = [x + f * 16, y - 84 + breathe];
+      hip[1] += 2;
+    } else if (st === "jump") {
+      frontFoot = [x + f * 28, y - 20];
+      backFoot = [x - f * 12, y - 38];
+      frontHand = [x + f * 28, y - 90];
+      backHand = [x + f * 2, y - 104];
+    } else if (st === "hurt") {
+      head[0] -= f * 16; neck[0] -= f * 10; hip[0] -= f * 3;
+      frontHand = [x - f * 12, y - 104];
+      backHand = [x - f * 24, y - 84];
+      frontFoot = [x + f * 12, y];
+      backFoot = [x - f * 32, y];
+    } else if (st === "blockstun") {
+      frontHand = [x + f * 24, y - 100];
+      backHand = [x + f * 18, y - 92];
+      hip[1] += 3;
+    } else if (st === "attack" && this.attack) {
+      const d = ATTACKS[this.attack];
+      const e = this.extend(d);
+      if (this.attack === "special") {
+        const reach = 20 + 46 * e;
+        frontHand = [x + f * reach, y - 82];
+        backHand = [x + f * (reach - 12), y - 90];
+        neck[0] -= f * 5 * (1 - e);
+        head[0] -= f * 7 * (1 - e);
+        hip[1] -= 3 * e;
+        frontFoot = [x + f * 30, y];
+        backFoot = [x - f * 32, y];
+      } else if (this.attack === "kick") {
+        const reach = d.reach * 0.92;
+        frontFoot = [x + f * (20 + reach * e), y - 54 * e];
+        backFoot = [x - f * 16, y];
+        hip[1] -= 5 * e;
+        neck[0] -= f * 7 * e;
+        head[0] -= f * 7 * e;
+        frontHand = [x - f * 4, y - 100];
+        backHand = [x - f * 18, y - 86];
+      } else {
+        const reach = d.reach * 0.90;
+        const lift = this.attack === "heavy" ? 8 : 0;
+        frontHand = [x + f * (22 + reach * e), y - 84 + breathe - lift * e];
+        backHand = [x + f * 2, y - 92 + breathe];
+        neck[0] += f * 7 * e;
+        head[0] += f * 9 * e;
+        hip[0] += f * 3 * e;
+        frontFoot = [x + f * 24, y];
+        backFoot = [x - f * 28, y];
+      }
+    }
+
+    const j = { hip, neck, head, frontHand, backHand, frontFoot, backFoot };
+    if (st === "ko") {
+      const ang = (-80 * f) * Math.PI / 180;
+      const ox = x, oy = y - 10;
+      for (const k in j) j[k] = rotatePoint(j[k], ox, oy, ang);
+    }
+    return j;
+  }
+}
+
+/* ============================================================
+   场景：夜色都市擂台（启动时画一次到离屏画布，之后每帧贴图）
+   ============================================================ */
+const background = document.createElement("canvas");
+
+function buildBackground(scale) {
+  background.width = W * scale;
+  background.height = H * scale;
+  const g = background.getContext("2d");
+  g.setTransform(scale, 0, 0, scale, 0, 0);
+  const rnd = mulberry32(20261206);
+
+  // 天空：44 条横带拼出渐变
+  const bands = 44;
+  for (let i = 0; i < bands; i++) {
+    const t = i / (bands - 1);
+    const color = t < 0.5
+      ? mix(C.skyTop, C.skyMid, t / 0.5)
+      : mix(C.skyMid, C.skyLow, (t - 0.5) / 0.5);
+    g.fillStyle = color;
+    g.fillRect(0, H * i / bands, W, H / bands + 1.5);
+  }
+
+  // 星星
+  for (let i = 0; i < 46; i++) {
+    const x = rnd() * W, y = 10 + rnd() * (FLOOR_Y - 260);
+    const r = 0.8 + rnd() * 1.0;
+    g.beginPath();
+    g.arc(x, y, r, 0, Math.PI * 2);
+    g.fillStyle = mix("#ffffff", C.skyTop, 0.1 + rnd() * 0.45);
+    g.fill();
+  }
+
+  // 月亮
+  const mx = 838, my = 236, mr = 44;
+  g.beginPath(); g.arc(mx, my, mr, 0, Math.PI * 2); g.fillStyle = C.moon; g.fill();
+  g.fillStyle = mix(C.moon, C.skyMid, 0.18);
+  g.beginPath(); g.arc(mx - 10, my - 6, 8, 0, Math.PI * 2); g.fill();
+  g.beginPath(); g.arc(mx + 17, my + 19, 7, 0, Math.PI * 2); g.fill();
+
+  // 远景楼房
+  let x = -30;
+  while (x < W + 30) {
+    const bw = 46 + rnd() * 50;
+    const bh = 70 + rnd() * 100;
+    g.fillStyle = C.cityFar;
+    g.fillRect(x, FLOOR_Y - 30 - bh, bw, bh + 30);
+    x += bw + 4 + rnd() * 14;
+  }
+
+  // 近景楼房 + 亮着的窗
+  x = -20;
+  while (x < W + 20) {
+    const bw = 64 + rnd() * 58;
+    const bh = 110 + rnd() * 125;
+    const top = FLOOR_Y + 6 - bh;
+    g.fillStyle = C.cityNear;
+    g.fillRect(x, top, bw, bh);
+    const rows = Math.floor(bh / 34), cols = Math.max(1, Math.floor(bw / 26));
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        if (rnd() < 0.28) {
+          const wx = x + 10 + c * 26, wy = top + 14 + r * 34;
+          if (wx + 8 < x + bw && wy + 10 < FLOOR_Y) {
+            g.fillStyle = C.lamp;
+            g.fillRect(wx, wy, 8, 10);
+          }
+        }
+      }
+    }
+    x += bw + 10 + rnd() * 16;
+  }
+
+  // 地面
+  g.fillStyle = C.floor;
+  g.fillRect(0, FLOOR_Y, W, H - FLOOR_Y);
+  g.strokeStyle = C.floorEdge;
+  g.lineWidth = 3;
+  g.beginPath(); g.moveTo(0, FLOOR_Y); g.lineTo(W, FLOOR_Y); g.stroke();
+  g.strokeStyle = C.floorLine;
+  g.lineWidth = 1;
+  for (let i = 1; i < 7; i++) {
+    const y = FLOOR_Y + i * i * 2.4;
+    if (y < H) { g.beginPath(); g.moveTo(0, y); g.lineTo(W, y); g.stroke(); }
+  }
+}
+
+/* ============================================================
+   角色渲染：把关节点画成有体积的像素小人
+   ============================================================ */
+function pathOf(g, pts) {
+  g.beginPath();
+  g.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) g.lineTo(pts[i][0], pts[i][1]);
+  g.closePath();
+}
+
+function fillPoly(g, pts, fill) {
+  pathOf(g, pts);
+  g.fillStyle = fill;
+  g.fill();
+  g.strokeStyle = C.outline;
+  g.lineWidth = 3;
+  g.stroke();
+}
+
+function fillCircle(g, cx, cy, r, fill) {
+  g.beginPath();
+  g.arc(cx, cy, r, 0, Math.PI * 2);
+  g.fillStyle = fill;
+  g.fill();
+  g.strokeStyle = C.outline;
+  g.lineWidth = 3;
+  g.stroke();
+}
+
+// 沿折线生成「有粗细的管子」轮廓，用来画胳膊和腿
+function tube(points, widths) {
+  const normals = [];
+  const last = points.length - 1;
+  for (let i = 0; i < points.length; i++) {
+    let dx, dy;
+    if (i === 0) { dx = points[1][0] - points[0][0]; dy = points[1][1] - points[0][1]; }
+    else if (i === last) {
+      dx = points[i][0] - points[i - 1][0];
+      dy = points[i][1] - points[i - 1][1];
+    } else {
+      let ax = points[i][0] - points[i - 1][0], ay = points[i][1] - points[i - 1][1];
+      let bx = points[i + 1][0] - points[i][0], by = points[i + 1][1] - points[i][1];
+      const la = Math.hypot(ax, ay) || 1, lb = Math.hypot(bx, by) || 1;
+      dx = ax / la + bx / lb;
+      dy = ay / la + by / lb;
+    }
+    const ln = Math.hypot(dx, dy) || 1;
+    normals.push([-dy / ln, dx / ln]);
+  }
+  const left = [], right = [];
+  for (let i = 0; i < points.length; i++) {
+    const w = widths[i] * 0.5;
+    left.push([points[i][0] + normals[i][0] * w, points[i][1] + normals[i][1] * w]);
+    right.push([points[i][0] - normals[i][0] * w, points[i][1] - normals[i][1] * w]);
+  }
+  return left.concat(right.reverse());
+}
+
+function midOf(a, b, dx, dy) {
+  return [(a[0] + b[0]) * 0.5 + (dx || 0), (a[1] + b[1]) * 0.5 + (dy || 0)];
+}
+
+function bootShape(foot, facing) {
+  const fx = foot[0], fy = foot[1], toe = facing * 8;
+  return [
+    [fx - 10, fy - 16], [fx + 9, fy - 17],
+    [fx + 12 + toe, fy - 1], [fx - 11 + toe * 0.4, fy - 1]
+  ];
+}
+
+function drawFighter(g, f) {
+  const j = f.pose();
+  const fc = f.facing;
+
+  // 地面阴影：跳得越高越小
+  const height = FLOOR_Y - f.y;
+  const shW = Math.max(26, 76 - height * 0.20);
+  g.beginPath();
+  g.ellipse(f.x, FLOOR_Y, shW / 2, 7, 0, 0, Math.PI * 2);
+  g.fillStyle = "#120c1e";
+  g.fill();
+
+  // 受击闪白
+  let main = f.main, dark = f.dark, skin = f.skin;
+  if (f.flash > 0) { main = "#ffffff"; dark = "#ffe9ec"; skin = "#ffffff"; }
+
+  const hip = j.hip, neck = j.neck, head = j.head;
+  const kneeF = midOf(hip, j.frontFoot, fc * 3, -1);
+  const kneeB = midOf(hip, j.backFoot, -fc * 2, 1);
+  const elbowF = midOf(neck, j.frontHand, -fc * 2, 4);
+  const elbowB = midOf(neck, j.backHand, -fc * 4, 6);
+
+  // 后腿 / 前腿
+  fillPoly(g, tube([hip, kneeB, j.backFoot], [17, 13, 10]), dark);
+  fillPoly(g, bootShape(j.backFoot, fc), "#241a2e");
+  // 后臂
+  fillPoly(g, tube([neck, elbowB, j.backHand], [14, 12, 10]), dark);
+  fillCircle(g, j.backHand[0], j.backHand[1], 7, dark);
+
+  // 躯干
+  const lean = fc * 2;
+  fillPoly(g, [
+    [hip[0] - 10, hip[1] + 3], [hip[0] + 11, hip[1] + 3],
+    [neck[0] + 19 + lean, neck[1] + 7], [neck[0] - 19 + lean, neck[1] + 2]
+  ], main);
+  // 腰带
+  fillPoly(g, [
+    [hip[0] - 10, hip[1] - 2], [hip[0] + 11, hip[1] - 2],
+    [hip[0] + 11, hip[1] + 5], [hip[0] - 10, hip[1] + 5]
+  ], f.accent);
+
+  // 前腿 / 前靴
+  fillPoly(g, tube([hip, kneeF, j.frontFoot], [19, 15, 11]), dark);
+  fillPoly(g, bootShape(j.frontFoot, fc), "#241a2e");
+
+  // 前臂 + 袖子 + 拳套
+  fillPoly(g, tube([neck, elbowF, j.frontHand], [15, 12, 10]), skin);
+  const sleeveEnd = midOf(neck, elbowF, 0, 0);
+  fillPoly(g, tube([neck, sleeveEnd], [23, 21]), main);
+  fillCircle(g, j.frontHand[0], j.frontHand[1], 8 + (f.isAttacking ? 2 : 0), f.accent);
+
+  // 脖子
+  const hx = head[0], hy = head[1];
+  fillPoly(g, [
+    [neck[0] - 7, neck[1] + 3], [neck[0] + 8, neck[1] + 3],
+    [hx + 8, hy + 11], [hx - 8, hy + 11]
+  ], skin);
+
+  // 头发 / 头
+  fillCircle(g, hx - fc * 5, hy - 4, 17, f.hair);
+  fillCircle(g, hx, hy, 15, skin);
+
+  // 头带 + 飘带
+  fillPoly(g, [
+    [hx - 16, hy - 13], [hx + 14, hy - 15],
+    [hx + 14, hy - 7], [hx - 16, hy - 5]
+  ], f.accent);
+  const flap = Math.sin(f.anim * 0.25) * 5;
+  const tx = hx - fc * 15;
+  fillPoly(g, [
+    [tx, hy - 12],
+    [tx - fc * (16 + flap * 0.4), hy - 17 - flap],
+    [tx - fc * (18 + flap * 0.4), hy - 9 - flap],
+    [tx, hy - 7]
+  ], f.accent);
+
+  // 五官
+  g.beginPath();
+  g.arc(hx + fc * 7, hy + 2, 2.6, 0, Math.PI * 2);
+  g.fillStyle = C.outline;
+  g.fill();
+  g.strokeStyle = C.outline;
+  g.lineWidth = 2;
+  g.beginPath(); g.moveTo(hx + fc * 2, hy - 5); g.lineTo(hx + fc * 10, hy - 6); g.stroke();
+  g.beginPath(); g.moveTo(hx + fc * 3, hy + 10); g.lineTo(hx + fc * 9, hy + 9); g.stroke();
+}
+
+/* ============================================================
+   特效：火花 / 冲击环 / 伤害数字 / 气功波 / 全屏闪白
+   ============================================================ */
+const SPARK_COLORS = ["#fff6c8", "#ffd166", "#ff9a4a", "#ffffff"];
+const BLOCK_COLOR = "#9fd8ff";
+
+class Effects {
+  constructor() {
+    this.sparks = [];
+    this.rings = [];
+    this.texts = [];
+    this.projectiles = [];
+    this.flashTtl = 0;
+  }
+
+  clear() {
+    this.sparks.length = 0;
+    this.rings.length = 0;
+    this.texts.length = 0;
+    this.projectiles.length = 0;
+    this.flashTtl = 0;
+  }
+
+  flash(frames) { this.flashTtl = frames; }
+
+  spark(x, y, vx, vy, life, size, color) {
+    if (this.sparks.length > 90) return;
+    this.sparks.push({ x, y, vx, vy, life, size, color });
+  }
+
+  ring(x, y, color, radius, growth, life) {
+    this.rings.push({ x, y, r: radius, growth, life, color });
+  }
+
+  hitSpark(x, y, dir, color, power) {
+    const count = Math.floor(5 + 5 * power);
+    for (let i = 0; i < count; i++) {
+      let ang = rand(-0.8, 0.8);
+      if (dir < 0) ang = Math.PI - ang;
+      const sp = rand(3.0, 9.0) * (0.6 + power * 0.45);
+      this.spark(x, y, Math.cos(ang) * sp, Math.sin(ang) * sp - 1.2,
+        randInt(10, 20), rand(2.0, 5.0), SPARK_COLORS[randInt(0, SPARK_COLORS.length - 1)]);
+    }
+    this.ring(x, y, color, 10, 3.6, 9);
+  }
+
+  blockSpark(x, y, dir) {
+    for (let i = 0; i < 5; i++) {
+      let ang = rand(-0.6, 0.6);
+      if (dir < 0) ang = Math.PI - ang;
+      const sp = rand(2.0, 5.0);
+      this.spark(x, y, Math.cos(ang) * sp, Math.sin(ang) * sp - 0.8,
+        randInt(8, 15), rand(2.0, 3.6), BLOCK_COLOR);
+    }
+    this.ring(x, y, BLOCK_COLOR, 8, 3.0, 8);
+  }
+
+  superBurst(x, y, color) {
+    this.ring(x, y, color, 6, 9, 10);
+    this.ring(x, y, "#ffffff", 2, 6, 7);
+    this.flash(5);
+  }
+
+  damageText(x, y, amount, color) {
+    this.texts.push({ x, y, vy: -1.8, life: 32, text: String(amount), color });
+  }
+
+  spawnProjectile(x, y, dir, color, damage, owner) {
+    const proj = {
+      x, y, vx: dir * 11, r: 17, damage, owner,
+      life: 90, age: 0, dead: false, color
+    };
+    this.projectiles.push(proj);
+    return proj;
+  }
+
+  projectileRect(p) {
+    const r = p.r * 0.8;
+    return [p.x - r, p.y - r, p.x + r, p.y + r];
+  }
+
+  update() {
+    for (let i = this.sparks.length - 1; i >= 0; i--) {
+      const s = this.sparks[i];
+      s.vy += 0.45;
+      s.x += s.vx; s.y += s.vy;
+      s.vx *= 0.96;
+      s.life -= 1;
+      if (s.life <= 0) this.sparks.splice(i, 1);
+    }
+    for (let i = this.rings.length - 1; i >= 0; i--) {
+      const r = this.rings[i];
+      r.r += r.growth;
+      r.life -= 1;
+      if (r.life <= 0) this.rings.splice(i, 1);
+    }
+    for (let i = this.texts.length - 1; i >= 0; i--) {
+      const t = this.texts[i];
+      t.y += t.vy;
+      t.vy *= 0.94;
+      t.life -= 1;
+      if (t.life <= 0) this.texts.splice(i, 1);
+    }
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const p = this.projectiles[i];
+      if (p.dead) { this.projectiles.splice(i, 1); continue; }
+      p.x += p.vx;
+      p.age += 1;
+      p.life -= 1;
+      p.r = 17 + Math.sin(p.age * 0.4) * 2;
+      if (p.age % 2 === 0) {
+        this.spark(p.x, p.y, -p.vx * 0.12 + rand(-1.2, 1.2), rand(-1.4, 1.4),
+          randInt(6, 12), rand(3.0, 6.0), "#ffffff");
+      }
+      if (p.life <= 0 || !(p.x >= 0 && p.x <= W)) p.dead = true;
+    }
+    if (this.flashTtl > 0) this.flashTtl -= 1;
+  }
+
+  draw(g) {
+    // 冲击环
+    for (const r of this.rings) {
+      g.beginPath();
+      g.arc(r.x, r.y, Math.max(0.5, r.r), 0, Math.PI * 2);
+      g.strokeStyle = r.color;
+      g.lineWidth = 3;
+      g.globalAlpha = clamp(r.life / 9, 0.15, 1);
+      g.stroke();
+      g.globalAlpha = 1;
+    }
+    // 气功波
+    for (const p of this.projectiles) {
+      if (p.dead) continue;
+      g.globalAlpha = 0.45;
+      g.beginPath(); g.arc(p.x, p.y, p.r * 1.5, 0, Math.PI * 2);
+      g.fillStyle = p.color; g.fill();
+      g.globalAlpha = 0.85;
+      g.beginPath(); g.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      g.fillStyle = p.color; g.fill();
+      g.globalAlpha = 1;
+      g.beginPath(); g.arc(p.x, p.y, p.r * 0.6, 0, Math.PI * 2);
+      g.fillStyle = "#ffffff"; g.fill();
+      g.strokeStyle = p.color; g.lineWidth = 3; g.stroke();
+    }
+    // 火花
+    for (const s of this.sparks) {
+      g.globalAlpha = clamp(s.life / 14, 0.2, 1);
+      g.beginPath();
+      g.arc(s.x, s.y, s.size, 0, Math.PI * 2);
+      g.fillStyle = s.color;
+      g.fill();
+    }
+    g.globalAlpha = 1;
+    // 伤害数字
+    g.textAlign = "center";
+    g.textBaseline = "middle";
+    for (const t of this.texts) {
+      g.globalAlpha = clamp(t.life / 20, 0.2, 1);
+      g.font = "bold 22px 'Microsoft YaHei',sans-serif";
+      g.lineWidth = 4;
+      g.strokeStyle = "#120b1c";
+      g.strokeText(t.text, t.x, t.y);
+      g.fillStyle = t.color;
+      g.fillText(t.text, t.x, t.y);
+    }
+    g.globalAlpha = 1;
+  }
+}
+
+/* ============================================================
+   电脑对手（对应 ai.py）
+   ============================================================ */
+class AIController {
+  constructor(level) {
+    this.level = level || "normal";
+    this.mode = "approach";
+    this.modeTimer = 0;
+    this.jumped = false;
+  }
+
+  emptyIntent() { return { move: 0, crouch: false, jump: false, attack: null }; }
+
+  decide(me, opponent) {
+    const intent = this.emptyIntent();
+    if (me.isKO || opponent.isKO) return intent;
+
+    const dist = Math.abs(opponent.x - me.x);
+    const toward = opponent.x > me.x ? 1 : -1;
+
+    this.modeTimer -= 1;
+    if (this.modeTimer <= 0) this.pick(me, opponent, dist, toward);
+
+    if (this.mode === "approach") intent.move = toward;
+    else if (this.mode === "retreat") intent.move = -toward;
+    else if (this.mode === "block" || this.mode === "crouch") intent.crouch = true;
+    else if (this.mode === "attack") {
+      if (dist <= 108) {
+        intent.attack = this.attackChoice(dist);
+        if (dist > 86) intent.move = toward;
+      } else intent.move = toward;
+    } else if (this.mode === "special") {
+      if (dist < 110) intent.attack = "heavy";
+      else if (me.canAct()) intent.attack = "special";
+    } else if (this.mode === "jump") {
+      if (me.onGround && !this.jumped) { intent.jump = true; this.jumped = true; }
+      if (!me.onGround) {
+        intent.move = toward;
+        if (dist < 140 && me.vy > -4) intent.attack = "kick";
+      }
+    }
+    return intent;
+  }
+
+  pick(me, opponent, dist, toward) {
+    const r = Math.random();
+    const hard = this.level === "hard";
+
+    if (opponent.isAttacking && dist < 140) {
+      if (r < (hard ? 0.42 : 0.26)) { this.mode = "block"; this.modeTimer = randInt(14, 28); return; }
+    }
+    if (me.meter >= SPECIAL_COST && dist > 110 && dist < 460) {
+      if (r < (hard ? 0.5 : 0.3)) { this.mode = "special"; this.modeTimer = randInt(16, 26); return; }
+    }
+    if (dist < 100) {
+      if (r < (hard ? 0.42 : 0.32)) { this.mode = "attack"; this.modeTimer = randInt(10, 20); }
+      else if (r < 0.56) { this.mode = "retreat"; this.modeTimer = randInt(10, 22); }
+      else if (r < 0.68) { this.mode = "block"; this.modeTimer = randInt(8, 18); }
+      else { this.mode = "attack"; this.modeTimer = randInt(8, 14); }
+    } else if (dist < 280) {
+      if (r < 0.58) { this.mode = "approach"; this.modeTimer = randInt(10, 22); }
+      else if (r < 0.74) { this.mode = "jump"; this.modeTimer = randInt(22, 32); this.jumped = false; }
+      else if (r < 0.88) { this.mode = "retreat"; this.modeTimer = randInt(10, 20); }
+      else { this.mode = "crouch"; this.modeTimer = randInt(12, 22); }
+    } else {
+      if (r < 0.82) { this.mode = "approach"; this.modeTimer = randInt(14, 26); }
+      else { this.mode = "jump"; this.modeTimer = randInt(22, 32); this.jumped = false; }
+    }
+  }
+
+  attackChoice(dist) {
+    if (dist > 96) return "kick";
+    const r = Math.random();
+    if (r < 0.48) return "light";
+    if (r < 0.78) return "heavy";
+    return "kick";
+  }
+}
+
+/* ============================================================
+   HUD 与菜单绘制
+   ============================================================ */
+const FONT_SANS = "'Microsoft YaHei','PingFang SC','Noto Sans SC',sans-serif";
+const FONT_MONO = "Consolas,'Courier New',monospace";
+
+function fontOf(size, bold) {
+  return (bold ? "bold " : "") + size + "px " + FONT_SANS;
+}
+
+function drawBar(g, anchor, dir, fighter, wins) {
+  const barY = 34, barH = 20, width = 360;
+  const x0 = dir > 0 ? anchor : anchor - width;
+
+  // 外框
+  g.strokeStyle = C.panelEdge;
+  g.lineWidth = 2;
+  g.strokeRect(x0 - 4, barY - 4, width + 8, barH + 8);
+  // 底槽
+  g.fillStyle = "#241a33";
+  g.fillRect(x0, barY, width, barH);
+
+  const span = (ratio) => dir > 0
+    ? [anchor, anchor + width * ratio]
+    : [anchor - width * ratio, anchor];
+
+  const hp = Math.max(0, fighter.health / fighter.maxHealth);
+  const trail = Math.max(0, fighter.trailHealth / fighter.maxHealth);
+
+  let s = span(trail);
+  g.fillStyle = "#efe6ff";
+  g.fillRect(s[0], barY, s[1] - s[0], barH);
+
+  s = span(hp);
+  g.fillStyle = hp > 0.5 ? C.hpGreen : (hp > 0.25 ? C.hpYellow : C.hpRed);
+  g.fillRect(s[0], barY, s[1] - s[0], barH);
+
+  // 回合灯
+  for (let i = 0; i < ROUNDS_TO_WIN; i++) {
+    const px = dir > 0 ? anchor + 2 + i * 22 : anchor - 16 - i * 22;
+    g.beginPath();
+    g.arc(px + 6.5, 94.5, 6.5, 0, Math.PI * 2);
+    g.fillStyle = i < wins ? fighter.accent : "#2a2038";
+    g.fill();
+    g.strokeStyle = C.panelEdge;
+    g.lineWidth = 1.5;
+    g.stroke();
+  }
+}
+
+function drawMeter(g, anchor, dir, fighter) {
+  const my = H - 44, mw = 240, mh = 12;
+  const x0 = dir > 0 ? anchor : anchor - mw;
+  const ready = fighter.meter >= SPECIAL_COST;
+
+  g.strokeStyle = C.panelEdge;
+  g.lineWidth = 2;
+  g.strokeRect(x0 - 3, my - 3, mw + 6, mh + 6);
+  g.fillStyle = "#1b1329";
+  g.fillRect(x0, my, mw, mh);
+
+  const ratio = clamp(fighter.meter / METER_MAX, 0, 1);
+  const fx0 = dir > 0 ? x0 : x0 + mw * (1 - ratio);
+  const fw = mw * ratio;
+  g.fillStyle = ready ? fighter.accent : "#4b3d72";
+  g.fillRect(fx0, my, fw, mh);
+
+  g.font = fontOf(11, true);
+  g.textAlign = dir > 0 ? "left" : "right";
+  g.textBaseline = "middle";
+  g.fillStyle = ready ? fighter.accent : C.dim;
+  g.fillText(ready ? "必 杀 就 绪" : "气", anchor, my - 12);
+}
+
+function drawHud(g, game) {
+  g.textBaseline = "middle";
+
+  drawBar(g, 40, 1, game.p1, game.wins[0]);
+  drawBar(g, W - 40, -1, game.p2, game.wins[1]);
+  drawMeter(g, 46, 1, game.p1);
+  drawMeter(g, W - 46, -1, game.p2);
+
+  // 名字
+  g.font = fontOf(14, true);
+  g.fillStyle = C.text;
+  g.textAlign = "left";
+  g.fillText("PLAYER 1", 42, 72);
+  g.textAlign = "right";
+  g.fillText(game.mode === "2p" ? "PLAYER 2" : "COM", W - 42, 72);
+
+  // 计时器
+  g.fillStyle = C.panel;
+  g.fillRect(444, 20, 72, 62);
+  g.strokeStyle = C.panelEdge;
+  g.lineWidth = 2;
+  g.strokeRect(444, 20, 72, 62);
+  const secs = Math.max(0, Math.ceil(game.timer));
+  g.font = "bold 30px " + FONT_MONO;
+  g.textAlign = "center";
+  g.fillStyle = secs <= 10 ? C.hpRed : C.text;
+  g.fillText(("0" + secs).slice(-2), 480, 52);
+
+  // 连击
+  for (const [key, fx] of [["p1", 0], ["p2", 1]]) {
+    const f = game[key];
+    const ttlKey = key + "Ttl", showKey = key + "Show";
+    if (f.combo >= 2) {
+      game[showKey] = f.combo;
+      game[ttlKey] = 45;
+    } else if (game[ttlKey] > 0) {
+      game[ttlKey] -= 1;
+    }
+    if (game[ttlKey] > 0) {
+      g.font = fontOf(24, true);
+      g.textAlign = fx === 0 ? "left" : "right";
+      g.fillStyle = fx === 0 ? C.p1Accent : C.p2Accent;
+      g.fillText(game[showKey] + " 连击", fx === 0 ? 56 : W - 56, 136);
+    }
+  }
+
+  // 中央横幅
+  if (game.bannerText && game.bannerTimer !== 0) {
+    g.textAlign = "center";
+    g.font = fontOf(52, true);
+    g.fillStyle = "#0f0a18";
+    g.fillText(game.bannerText, 482, 204);
+    g.fillStyle = "#ffe9a8";
+    g.fillText(game.bannerText, 478, 200);
+    if (game.hint) {
+      g.font = fontOf(14);
+      g.fillStyle = C.dim;
+      g.fillText(game.hint, 480, 248);
+    }
+  }
+}
+
+const MENU_ITEMS = [
+  { y: 262, text: "[ 1 ]   双 人 对 战", color: C.p1Main, mode: "2p" },
+  { y: 304, text: "[ 2 ]   人 机 对 战 · 普 通", color: C.p2Main, mode: "ai" },
+  { y: 346, text: "[ 3 ]   人 机 对 战 · 困 难", color: "#a98ad8", mode: "ai_hard" }
+];
+
+function drawMenu(g) {
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+
+  g.fillStyle = "#0f0a18";
+  g.fillRect(0, 0, W, H);
+  g.fillStyle = C.p1Main; g.fillRect(0, 0, W, 5);
+  g.fillStyle = C.p2Main; g.fillRect(0, H - 5, W, 5);
+
+  g.fillStyle = "#ffe9a8";
+  g.font = fontOf(50, true);
+  g.fillText("像 素 拳 皇", W / 2, 96);
+
+  g.font = "14px " + FONT_MONO;
+  g.fillStyle = C.dim;
+  g.fillText("P I X E L   F I G H T E R", W / 2, 164);
+
+  g.strokeStyle = "#4a3566";
+  g.lineWidth = 1;
+  g.beginPath(); g.moveTo(W / 2 - 150, 190); g.lineTo(W / 2 + 150, 190); g.stroke();
+
+  g.font = fontOf(15);
+  g.fillStyle = C.text;
+  g.fillText("选 择 模 式", W / 2, 220);
+
+  for (const it of MENU_ITEMS) {
+    g.font = fontOf(24, true);
+    g.fillStyle = it.color;
+    g.fillText(it.text, W / 2, it.y);
+  }
+
+  g.strokeStyle = C.panelEdge;
+  g.lineWidth = 2;
+  g.strokeRect(70, 380, W - 140, 118);
+
+  g.textAlign = "left";
+  g.font = fontOf(13);
+  g.fillStyle = C.text;
+  g.fillText("P1 ：A / D 移动　W 跳跃　S 蹲下　F 轻拳　G 重拳　H 踢腿　R 必杀", 88, 406);
+  g.fillText("P2 ：← / → 移动　↑ 跳跃　↓ 蹲下　J 轻拳　K 重拳　L 踢腿　O 必杀", 88, 436);
+  g.font = fontOf(12);
+  g.fillStyle = C.dim;
+  g.fillText("按住「后退方向」格挡　·　蹲下躲拳脚　·　打人或挨打都会攒气，气够了才能放必杀", 88, 466);
+  g.font = fontOf(11);
+  g.fillText("也可以直接点击上面的模式开始", 88, 488);
+}
+
+/* ============================================================
+   游戏主体
+   ============================================================ */
+class Game {
+  constructor(canvas) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext("2d");
+
+    this.p1 = new Fighter("PLAYER 1", W * 0.36, 1, C.p1Accent,
+      C.p1Main, C.p1Dark, C.p1Skin, C.p1Hair);
+    this.p2 = new Fighter("PLAYER 2", W * 0.64, -1, C.p2Accent,
+      C.p2Main, C.p2Dark, C.p2Skin, C.p2Hair);
+
+    this.effects = new Effects();
+    this.ai = new AIController("normal");
+
+    this.buffers = [this.newBuffer(), this.newBuffer()];
+    this.pressed = new Set();
+
+    this.mode = "ai";
+    this.state = "menu";
+    this.wins = [0, 0];
+    this.roundNo = 1;
+    this.timer = ROUND_TIME;
+    this.stateTimer = 0;
+    this.hitstop = 0;
+    this.bannerText = "";
+    this.bannerTimer = 0;
+    this.hint = "";
+
+    this.p1Ttl = 0; this.p1Show = 0;
+    this.p2Ttl = 0; this.p2Show = 0;
+
+    this.acc = 0;
+    this.lastTime = performance.now() / 1000;
+    this.loopBound = (ts) => this.loop(ts);
+
+    this.showMenu();
+  }
+
+  newBuffer() { return { attack: null, attackTtl: 0, jumpTtl: 0 }; }
+
+  /* ---------- 界面切换 ---------- */
+  showMenu() {
+    this.state = "menu";
+    this.bannerText = "";
+    this.bannerTimer = 0;
+    this.hint = "";
+    this.effects.clear();
+  }
+
+  startMatch(mode) {
+    this.mode = mode === "2p" ? "2p" : "ai";
+    this.ai.level = mode === "ai_hard" ? "hard" : "normal";
+    this.wins = [0, 0];
+    this.roundNo = 1;
+    this.beginRound();
+  }
+
+  beginRound() {
+    this.p1.reset();
+    this.p2.reset();
+    this.buffers = [this.newBuffer(), this.newBuffer()];
+    this.pressed.clear();
+    this.effects.clear();
+    this.timer = ROUND_TIME;
+    this.hitstop = 0;
+    this.state = "intro";
+    this.stateTimer = 90;
+    this.hint = "";
+    this.setBanner("ROUND " + this.roundNo, 90);
+  }
+
+  setBanner(text, frames) {
+    this.bannerText = text;
+    this.bannerTimer = frames;
+  }
+
+  /* ---------- 输入 ---------- */
+  bufferKey(who, key) {
+    const map = who === "p1" ? P1_KEYS : P2_KEYS;
+    const buf = who === "p1" ? this.buffers[0] : this.buffers[1];
+    if (key === map.jump) { buf.jumpTtl = 6; return; }
+    for (const name of ["light", "heavy", "kick", "special"]) {
+      if (key === map[name]) { buf.attack = name; buf.attackTtl = 6; return; }
+    }
+  }
+
+  onKeyDown(rawKey) {
+    if (this.pressed.has(rawKey)) return;
+    this.pressed.add(rawKey);
+    const key = rawKey;
+
+    if (this.state === "menu") {
+      if (key === "1") this.startMatch("2p");
+      else if (key === "2") this.startMatch("ai");
+      else if (key === "3") this.startMatch("ai_hard");
+    } else if (this.state === "match_end") {
+      if (key === "r") this.showMenu();
+      else if (key === "1") this.startMatch("2p");
+      else if (key === "2") this.startMatch("ai");
+    } else if (this.state === "fight") {
+      this.bufferKey("p1", key);
+      if (this.mode === "2p") this.bufferKey("p2", key);
+    }
+  }
+
+  onKeyUp(rawKey) {
+    this.pressed.delete(rawKey);
+  }
+
+  emptyIntent() { return { move: 0, crouch: false, jump: false, attack: null }; }
+
+  intentFromKeys(map, buf) {
+    if (buf.attackTtl > 0) buf.attackTtl -= 1;
+    if (buf.jumpTtl > 0) buf.jumpTtl -= 1;
+    let move = 0;
+    if (this.pressed.has(map.left)) move -= 1;
+    if (this.pressed.has(map.right)) move += 1;
+    const attack = buf.attackTtl > 0 ? buf.attack : null;
+    const jump = buf.jumpTtl > 0;
+    if (attack) { buf.attack = null; buf.attackTtl = 0; }
+    if (jump) buf.jumpTtl = 0;
+    return { move, crouch: this.pressed.has(map.crouch), jump, attack };
+  }
+
+  readIntents() {
+    if (this.state !== "fight") return [this.emptyIntent(), this.emptyIntent()];
+    const i1 = this.intentFromKeys(P1_KEYS, this.buffers[0]);
+    const i2 = this.mode === "2p"
+      ? this.intentFromKeys(P2_KEYS, this.buffers[1])
+      : this.ai.decide(this.p2, this.p1);
+    return [i1, i2];
+  }
+
+  /* ---------- 战斗结算 ---------- */
+  separate() {
+    const a = this.p1, b = this.p2;
+    if (!(a.onGround && b.onGround)) return;
+    const gap = Math.abs(a.x - b.x);
+    const minGap = FIGHTER_HALF_WIDTH * 2;
+    if (gap >= minGap) return;
+    const push = (minGap - gap) / 2;
+    if (a.x <= b.x) { a.x -= push; b.x += push; }
+    else { a.x += push; b.x -= push; }
+    const lo = STAGE_LEFT + FIGHTER_HALF_WIDTH, hi = STAGE_RIGHT - FIGHTER_HALF_WIDTH;
+    a.x = clamp(a.x, lo, hi);
+    b.x = clamp(b.x, lo, hi);
+  }
+
+  resolveHits() {
+    const pairs = [[this.p1, this.p2], [this.p2, this.p1]];
+    for (const [attacker, defender] of pairs) {
+      if (!attacker.isAttacking || attacker.hasHit) continue;
+      const box = attacker.attackRect();
+      if (box === null) continue;
+      if (!rectsOverlap(box, defender.hurtRect())) continue;
+
+      attacker.hasHit = true;
+      const d = ATTACKS[attacker.attack];
+      const blocked = defender.isBlocking && !defender.isKO;
+      const push = attacker.facing > 0 ? 1 : -1;
+      const damage = defender.takeHit(d, blocked, push);
+
+      attacker.addMeter(blocked ? METER_GAIN_HIT * 0.5 : METER_GAIN_HIT);
+      defender.addMeter(blocked ? METER_GAIN_BLOCK : METER_GAIN_TAKE);
+
+      const cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
+      if (blocked) {
+        this.effects.blockSpark(cx, cy, push);
+        this.hitstop = Math.max(this.hitstop, 3);
+      } else {
+        attacker.combo += 1;
+        const power = Math.min(1.6, 0.6 + d.damage / 12);
+        this.effects.hitSpark(cx, cy, push, attacker.accent, power);
+        this.effects.damageText(cx, cy - 24, damage, attacker.accent);
+        this.hitstop = Math.max(this.hitstop, d.hitstop);
+      }
+    }
+  }
+
+  updateCombo() {
+    for (const [attacker, defender] of [[this.p1, this.p2], [this.p2, this.p1]]) {
+      if (attacker.combo > 0 && defender.hitstun <= 0) attacker.combo = 0;
+    }
+  }
+
+  spawnProjectiles() {
+    const d = ATTACKS.special;
+    for (const f of [this.p1, this.p2]) {
+      if (!f.pendingProjectile) continue;
+      f.pendingProjectile = false;
+      const color = f === this.p1 ? C.p1Accent : C.p2Accent;
+      const x = f.x + f.facing * 48;
+      const y = f.y - 78;
+      this.effects.spawnProjectile(x, y, f.facing, color, d.damage, f);
+      this.effects.superBurst(x, y, color);
+    }
+  }
+
+  resolveProjectiles() {
+    const d = ATTACKS.special;
+    for (const p of this.effects.projectiles) {
+      if (p.dead) continue;
+      const target = p.owner === this.p1 ? this.p2 : this.p1;
+      if (target.isKO) continue;
+      if (!rectsOverlap(this.effects.projectileRect(p), target.hurtRect())) continue;
+
+      const blocked = target.isBlocking;
+      const push = p.vx > 0 ? 1 : -1;
+      const damage = target.takeHit(d, blocked, push);
+      p.owner.addMeter(METER_GAIN_HIT);
+      target.addMeter(blocked ? METER_GAIN_BLOCK : METER_GAIN_TAKE);
+
+      if (blocked) {
+        this.effects.blockSpark(p.x, p.y, push);
+        this.hitstop = Math.max(this.hitstop, 4);
+      } else {
+        this.effects.hitSpark(p.x, p.y, push, p.owner.accent, 1.5);
+        this.effects.damageText(p.x, p.y - 26, damage, p.owner.accent);
+        this.hitstop = Math.max(this.hitstop, d.hitstop);
+      }
+      p.dead = true;
+    }
+  }
+
+  /* ---------- 回合流程 ---------- */
+  endRound() {
+    this.state = "round_end";
+    this.stateTimer = 130;
+    const p1Down = this.p1.isKO, p2Down = this.p2.isKO;
+    let result;
+    if (p1Down && p2Down) result = "draw";
+    else if (p2Down) result = "p1";
+    else if (p1Down) result = "p2";
+    else if (this.p1.health > this.p2.health) result = "p1";
+    else if (this.p2.health > this.p1.health) result = "p2";
+    else result = "draw";
+
+    if (result === "p1") this.wins[0] += 1;
+    else if (result === "p2") this.wins[1] += 1;
+
+    this.setBanner((p1Down || p2Down) ? "K.O." : "TIME UP", 130);
+  }
+
+  nextRound() {
+    const finished = this.wins[0] >= ROUNDS_TO_WIN || this.wins[1] >= ROUNDS_TO_WIN
+      || this.roundNo >= ROUNDS_TO_WIN * 2 - 1;
+    if (finished) this.endMatch();
+    else { this.roundNo += 1; this.beginRound(); }
+  }
+
+  endMatch() {
+    this.state = "match_end";
+    let text;
+    if (this.wins[0] > this.wins[1]) text = "PLAYER 1 WINS!";
+    else if (this.wins[1] > this.wins[0]) text = this.mode === "2p" ? "PLAYER 2 WINS!" : "COM WINS!";
+    else text = "DRAW GAME";
+    this.hint = "按 R 返回菜单　·　按 1 / 2 再来一局";
+    this.setBanner(text, -1);
+  }
+
+  /* ---------- 每帧逻辑 ---------- */
+  update() {
+    if (this.state === "menu") return;
+    if (this.bannerTimer > 0) this.bannerTimer -= 1;
+
+    if (this.hitstop > 0) {
+      this.hitstop -= 1;
+      this.effects.update();
+      return;
+    }
+
+    if (this.state === "intro" || this.state === "fight" || this.state === "round_end") {
+      const [i1, i2] = this.readIntents();
+      this.p1.update(i1, this.p2);
+      this.p2.update(i2, this.p1);
+      this.separate();
+      this.resolveHits();
+      this.spawnProjectiles();
+      this.resolveProjectiles();
+      this.updateCombo();
+    } else if (this.state === "match_end") {
+      this.p1.update(this.emptyIntent(), this.p2);
+      this.p2.update(this.emptyIntent(), this.p1);
+    }
+
+    this.effects.update();
+
+    if (this.state === "intro") {
+      this.stateTimer -= 1;
+      if (this.stateTimer <= 0) {
+        this.state = "fight";
+        this.setBanner("FIGHT!", 45);
+      }
+    } else if (this.state === "fight") {
+      this.timer = Math.max(0, this.timer - FRAME_TIME);
+      if (this.p1.isKO || this.p2.isKO || this.timer <= 0) this.endRound();
+    } else if (this.state === "round_end") {
+      this.stateTimer -= 1;
+      if (this.stateTimer <= 0) this.nextRound();
+    }
+  }
+
+  /* ---------- 渲染 ---------- */
+  render() {
+    const g = this.ctx;
+    g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+
+    if (this.state === "menu") {
+      drawMenu(g);
+      return;
+    }
+
+    g.drawImage(background, 0, 0, W, H);
+    drawFighter(g, this.p1);
+    drawFighter(g, this.p2);
+    this.effects.draw(g);
+
+    if (this.effects.flashTtl > 0) {
+      g.globalAlpha = 0.30;
+      g.fillStyle = "#ffffff";
+      g.fillRect(0, 0, W, H);
+      g.globalAlpha = 1;
+    }
+
+    drawHud(g, this);
+  }
+
+  loop(ts) {
+    const now = ts / 1000;
+    let dt = now - this.lastTime;
+    this.lastTime = now;
+    dt = Math.min(0.25, Math.max(0, dt));
+    this.acc += dt;
+    let steps = 0;
+    while (this.acc >= FRAME_TIME && steps < 4) {
+      this.update();
+      this.acc -= FRAME_TIME;
+      steps += 1;
+    }
+    this.render();
+    requestAnimationFrame(this.loopBound);
+  }
+
+  start() {
+    this.dpr = Math.min(2, window.devicePixelRatio || 1);
+    buildBackground(this.dpr);
+    this.canvas.width = W * this.dpr;
+    this.canvas.height = H * this.dpr;
+    this.lastTime = performance.now() / 1000;
+    requestAnimationFrame(this.loopBound);
+  }
+}
+
+/* ---------- 键位表 ---------- */
+const P1_KEYS = {
+  left: "a", right: "d", jump: "w", crouch: "s",
+  light: "f", heavy: "g", kick: "h", special: "r"
+};
+const P2_KEYS = {
+  left: "arrowleft", right: "arrowright", jump: "arrowup", crouch: "arrowdown",
+  light: "j", heavy: "k", kick: "l", special: "o"
+};
+
+/* ---------- 启动 ---------- */
+const canvas = document.getElementById("game");
+const game = new Game(canvas);
+game.start();
+
+function normalizeKey(e) {
+  const k = e.key;
+  if (k === " " || k === "Spacebar") return "space";
+  if (k.length === 1) return k.toLowerCase();
+  return k.toLowerCase();
+}
+
+window.addEventListener("keydown", (e) => {
+  const k = normalizeKey(e);
+  // 方向键和空格会滚动页面，游戏里要拦下来
+  if (k.startsWith("arrow") || k === "space") e.preventDefault();
+  game.onKeyDown(k);
+});
+
+window.addEventListener("keyup", (e) => {
+  game.onKeyUp(normalizeKey(e));
+});
+
+// 失焦时清空按键，避免「一直往前走」的粘键
+window.addEventListener("blur", () => {
+  game.pressed.clear();
+});
+
+// 点击画布：菜单里的模式可以直接点
+canvas.addEventListener("pointerdown", (e) => {
+  canvas.focus();
+  const rect = canvas.getBoundingClientRect();
+  const lx = (e.clientX - rect.left) / rect.width * W;
+  const ly = (e.clientY - rect.top) / rect.height * H;
+  if (game.state === "menu") {
+    for (const it of MENU_ITEMS) {
+      if (ly >= it.y - 20 && ly <= it.y + 20 && lx >= 240 && lx <= 720) {
+        game.startMatch(it.mode);
+        return;
+      }
+    }
+  } else if (game.state === "match_end") {
+    if (ly >= 160 && ly <= 260) game.showMenu();
+  }
+});
+
+canvas.focus();
+</script>
+</body>
+</html>
