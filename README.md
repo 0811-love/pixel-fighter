@@ -5,6 +5,16 @@
 
 ![对局画面](docs/preview.png)
 
+## 两种玩法
+
+| 方式 | 地址 | 说明 |
+| --- | --- | --- |
+| **在线直接玩** | <https://0811-love.github.io/pixel-fighter/> | 浏览器打开就能玩，不用装 Python |
+| **本地桌面版** | 见下文「怎么跑起来」 | PyCharm 里右键 `main.py` → Run |
+
+在线版是把同一套逻辑用 Canvas（JavaScript）重写的：帧数据、判定框、气槽、AI、回合流程与原版一一对应，
+源码就是仓库里的 `docs/index.html`——单个文件，零依赖。
+
 ## 怎么跑起来
 
 ### 在 PyCharm 里（推荐）
@@ -63,6 +73,7 @@ pixelfighter/
     app.py               主循环、回合流程、输入缓冲、命中结算
 tests/smoke_test.py      无窗口冒烟测试：跑几千帧，检查不报错、能打到人
 tools/bench.py           性能测试：测量单帧耗时
+docs/index.html          在线版的全部代码（Canvas 实现，GitHub Pages 托管的就是它）
 ```
 
 ## 一些实现上的小设计
