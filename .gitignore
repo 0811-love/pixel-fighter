@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# PyCharm / 编辑器
+.idea/
+.vscode/
+*.iml
+
+# 系统
+.DS_Store
+Thumbs.db
+
+# 临时文件（开发时的调试脚本、日志、抓图，不进仓库）
+*.log
+/_*.png
+/_*.py
+/_*.ps1
